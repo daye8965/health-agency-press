@@ -148,6 +148,7 @@ td{padding:10px 10px;vertical-align:top}
 
 <main>
   <div id="fail" class="notice warn" hidden></div>
+  <div id="stale" class="notice warn" hidden></div>
   <div id="warn" class="notice warn" hidden></div>
   <div class="notice" id="howto">불러오는 중…</div>
 
@@ -199,6 +200,9 @@ const TAG_HEAD = 400;
 //   · `식품`     ← `식품의약품안전처`.   식약처 보도자료 **전부**가 '식품·위생'으로 찍혔다.
 //   · `전문의`   ← `전문의약품`.         마약류 점검 기사가 '의료인력·수련'이 됐다.
 //   · `AI`       ← 영문 낱말 속 AI.      `\bAI\b`로 묶었다.
+// Aside는 매일 09:00(KST)에 돈다. 실행 시각이 그날그날 몇 시간씩 흔들리므로(12/02 14:49 · 12/03 09:28)
+// 하루에 여유 6시간을 더해, 하루를 통째로 건너뛰었을 때만 경고한다.
+const STALE_HOURS = 30;
 const TOPICS = [
   {key:'수가·급여',      kind:'core', re:/수가|급여화|요양급여|상대가치|진료비|보상 ?체계|본인부담|보장성|건강보험 적용|급여 기준|비급여/},
   {key:'의료AI·데이터',  kind:'core', re:/인공지능|\bAI\b|빅데이터|의료데이터|데이터 ?표준|상호운용|디지털 ?의료|의료정보|마이데이터|전자의무기록|EMR|정밀의료/},
@@ -340,6 +344,25 @@ async function load() {
 
   // 수집로그에 실패가 있으면 숫자를 믿지 말라고 띄운다 — '오류를 신규 0건으로 읽지 않기'
   const last = (data['수집로그'] || [])[0];
+
+  // Aside가 아예 안 돌면 수집로그에 줄이 안 생겨 위 실패 경고가 뜨지 않는다 — 그래서 마지막
+  // 실행 시각 자체를 본다. 2026-12-05~12-10에 6일을 아무도 모르고 지나갔다.
+  // 시각은 시트에 KST로 적혀 있다. 보는 사람의 시계(지금)와 비교한다 — '기준시각'(Actions가
+  // 읽은 시각)과 비교하면 Actions까지 멈췄을 때 못 잡는다.
+  const runTimes = (data['수집로그'] || []).map(l => l.실행시각).filter(Boolean).sort();
+  const lastRun = runTimes[runTimes.length - 1];
+  const lastRunAt = lastRun ? new Date(lastRun.replace(' ', 'T') + '+09:00') : null;
+  const staleH = lastRunAt && !isNaN(lastRunAt) ? (Date.now() - lastRunAt) / 36e5 : Infinity;
+  if (staleH > STALE_HOURS) {
+    const st = document.getElementById('stale');
+    st.hidden = false;
+    const ago = staleH === Infinity ? '' : staleH >= 48 ? `${Math.floor(staleH / 24)}일 넘게 ` : `${Math.floor(staleH)}시간 넘게 `;
+    st.innerHTML = `<b>Aside가 ${ago}돌지 않았습니다</b>` +
+      (lastRun ? ` — 시트 마지막 실행 ${esc(lastRun.slice(0, 16))}.` : ' — 수집로그가 비어 있습니다.') +
+      ` 그 뒤에 나온 보도자료는 아직 화면에 없습니다. ` +
+      `컴퓨터가 09시에 켜져 있었는지, Aside 예약 작업이 켜져 있는지, Aside의 구글 로그인이 풀리지 않았는지 확인하세요. ` +
+      `Aside를 한 번 돌린 뒤 GitHub Actions에서 '시트 읽어 대시보드 갱신'을 수동 실행하면 바로 반영됩니다.`;
+  }
   const bad = (data['수집로그'] || []).filter(l => l.결과 && l.결과 !== '성공');
   if (bad.length) {
     const w = document.getElementById('warn');
